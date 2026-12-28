@@ -103,7 +103,8 @@ mark{background:var(--mark);color:inherit;border-radius:2px}
 .ev .b{padding-bottom:20px}.ev .right{justify-content:flex-start;margin:0}
 /* words */
 .w{display:flex;align-items:baseline;gap:16px}
-.w .word{flex:1;font-weight:600}.w .type{flex:0 0 11ch;width:11ch;text-align:right;color:var(--faint)}.w .type:focus{color:var(--ink)}
+.w .word{flex:1;min-width:0;font-weight:600}.w .type{flex:0 0 11ch;width:11ch;text-align:right;color:var(--faint)}.w .type:focus{color:var(--ink)}
+.w .right{margin:-6px 0}
 .def{font-size:14px;line-height:1.55;color:var(--soft);margin-top:3px;min-height:1.55em}
 .fl{transition:background-color .6s}.fl.flash{background:var(--flash)}
 /* quotes */
@@ -264,10 +265,12 @@ const readTerms=()=>{terms=fold($('s').value).split(/\s+/).filter(Boolean)};
 $('s').oninput=()=>{readTerms();draw()};
 $('s').onkeydown=e=>{if(e.key==='Escape'){$('s').value='';terms=[];draw();$('new').focus()}else if(e.key==='Enter'){e.preventDefault();const f=$('list').querySelector('textarea,.qx');if(f)f.focus()}};
 
-/* ---------- moving an entry to another section ---------- */
+/* ---------- moving and deleting an entry ---------- */
 function mover(i,id){
   if(act!==id)return [];
-  if(!open)return [btn('mv','move',()=>{open=true;tools()})];
+  const x=btn('mv','delete',()=>remove(i,id));
+  if(i===G)return [x];
+  if(!open)return [btn('mv','move',()=>{open=true;tools()}),x];
   return [el('span','to','to',...[J,N,T,Q].filter(k=>k!==i).map(k=>btn('',SEC[k].name,()=>move(i,id,k))))];
 }
 function move(i,id,k){
@@ -282,8 +285,13 @@ function move(i,id,k){
   const nid=newId(k);
   put(k,nid,c);del(i,id);ghost={i,id,e:{...e},k,nid};act=null;open=false;cacheNow();draw();
 }
-function undo(){const g=ghost;if(!g)return;ghost=null;del(g.k,g.nid);put(g.i,g.id,g.e);cacheNow();draw()}
-const gone=()=>el('div','gone mono',el('span','','moved to '+SEC[ghost.k].name),btn('','undo',undo));
+/* deleted at once, with undo left in its place */
+function remove(i,id){
+  const e=st[i].items.get(id);if(!e)return;
+  del(i,id);ghost=e[SEC[i].main].trim()?{i,id,e:{...e}}:null;act=null;open=false;cacheNow();draw();
+}
+function undo(){const g=ghost;if(!g)return;ghost=null;if(g.nid)del(g.k,g.nid);put(g.i,g.id,g.e);cacheNow();draw()}
+const gone=()=>el('div','gone mono',el('span','',ghost.nid?'moved to '+SEC[ghost.k].name:'deleted'),btn('','undo',undo));
 const right=(i,id,...more)=>{const r=el('span','right mono');r._f=()=>r.replaceChildren(...mover(i,id),...more);r.dataset.m='';r._f();return r};
 const tools=()=>document.querySelectorAll('[data-m]').forEach(r=>r._f());
 document.addEventListener('pointerdown',e=>{if(act&&!e.target.closest('#list')){act=null;open=false;tools()}});
@@ -364,8 +372,10 @@ function flash(id){const n=nodes.get(id);if(!n)return;const r=n.getBoundingClien
 const wkey=w=>w.trim().toLowerCase().normalize('NFC');
 const findWord=w=>{const k=wkey(w);for(const[id,e]of st[G].items)if(wkey(e.w)===k)return id;return null};
 function wordNode(id,e){
+  if(G_()&&id===ghost.id)return el('div','ln',gone());
   const w=el('input','word'),t=el('input','type mono'),d=el('textarea','def');w.value=e.w;t.value=e.t;d.value=e.d;d.rows=1;
   w.setAttribute('aria-label','Word');t.setAttribute('aria-label','Word type');d.setAttribute('aria-label','Definition');
+  for(const x of [w,t,d])using(id,x);
   for(const x of [w,t]){x.autocapitalize='off';x.autocomplete='off'}
   t.placeholder=e.p?'':'type';d.placeholder=e.p?'looking up…':missing.has(id)?'no definition found, type one':'definition';
   w.oninput=()=>{if(one(w.value))edit(G,id,e,{w:w.value})};
@@ -377,7 +387,7 @@ function wordNode(id,e){
   t.onblur=d.onblur=()=>{const c=st[G].items.get(id);if(c){c.t=c.t.trim();c.d=c.d.trim();cacheNow();if(pend)later()}};
   for(const x of [w,t])x.onkeydown=v=>{if(v.key==='Enter'&&!v.isComposing){v.preventDefault();d.focus()}};
   d.onkeydown=v=>{if(v.key==='Enter'&&!v.shiftKey&&!v.isComposing){v.preventDefault();d.blur()}};
-  const n=el('div','ln fl',el('div','w',w,t),d);nodes.set(id,n);return n;
+  const n=el('div','ln fl',el('div','w',w,right(G,id),t),d);nodes.set(id,n);return n;
 }
 function addWord(raw){
   const w=one(raw);if(!w)return null;
@@ -651,6 +661,8 @@ addEventListener('pagehide',cacheNow);addEventListener('online',()=>{syncAll();l
 setInterval(()=>{if(!document.hidden)syncAll()},60000);
 let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(sizeAll,150)});
 
+/* an entry emptied just before the app was closed was meant to go */
+st.forEach((s,i)=>{for(const[id,e]of[...s.items])if(!e[SEC[i].main].trim())del(i,id)});
 applyMode();loadDraft();draw();report();if(!cfg)say('Connect once to bring in everything from Kj, Kn, Kt, Kg and Kq, and to keep it synced. Until then, entries stay on this device.');
 B.focus({preventScroll:true});syncAll();lookUps();
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
