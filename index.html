@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
 <style>
-/* K: Kj, Kn, Kt, Kg and Kq in one app.
+/* K: notes, to-do, timeline, words and quotes in one app.
    Two greys only, swapped by a Pd toggle. Inter for writing, SF Mono for times, labels and controls.
    Gaps, measured text to text: 7.5 time to entry, 15 date to time, 30 between entries, 60 between days. */
 :root{--bg:#141414;--ink:#ebebeb;--soft:rgba(235,235,235,.72);--faint:rgba(235,235,235,.42);--hair:rgba(235,235,235,.14);--mark:rgba(235,235,235,.2);--flash:rgba(235,235,235,.08);color-scheme:dark}
@@ -50,7 +50,7 @@ input:focus-visible,textarea:focus-visible,[contenteditable]:focus-visible{outli
 #row button:first-child{margin-left:0}
 #row [aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .box{position:relative;border:1px solid var(--faint);padding:14px 16px 16px;transition:border-color .2s}
-#row+.box{margin-top:-1px}
+#row+.box{margin-top:-1px}#row[hidden]+.box{margin-top:12px}
 .box:focus-within{border-color:var(--soft)}
 .box::before,.box::after{content:"";position:absolute;left:-1px;width:12px;height:3px;background:var(--faint)}
 .box::before{top:-1px}.box::after{bottom:-1px}
@@ -91,6 +91,15 @@ mark{background:var(--mark);color:inherit;border-radius:2px}
 .to button,.gone button{min-height:28px;color:var(--ink)}
 .gone{display:flex;gap:16px;align-items:center;min-height:44px;color:var(--faint)}
 .gone button,.to button{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px;text-decoration-color:var(--faint)}
+/* to-do */
+.td{display:grid;grid-template-columns:31px 1fr;margin:0 0 15px}
+.tick{width:44px;height:44px;margin:-8px 0 -8.8px -13.5px;display:grid;place-items:center;color:var(--ink)}
+.tick i{display:block;width:17px;height:17px;border:1px solid currentColor;position:relative;overflow:hidden}
+.td.fin .tx,.td.fin .tick{color:var(--faint)}.td.fin .tx:focus{color:var(--ink)}
+.td .right{justify-content:flex-start;margin:0}
+.dh{display:flex;align-items:center;gap:16px;border-top:1px solid var(--hair);min-height:44px;margin:15px 0 7.5px;color:var(--faint)}
+.dh:first-child{margin-top:0}.dh span{margin-right:auto}.dh button{min-height:44px;color:var(--ink)}
+.dh .undo{text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:5px;text-decoration-color:var(--faint)}
 /* timeline */
 .ev{display:grid;grid-template-columns:96px 15px 1fr;column-gap:12px}
 .ev .dp{justify-self:end;align-self:start;padding:8px 0 4px}
@@ -179,7 +188,7 @@ const parseDay=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d
 const fmtDay=s=>{const d=parseDay(s);return DN[d.getDay()]+' '+d.getDate()+' '+MN[d.getMonth()]+' '+String(d.getFullYear()).slice(2)};
 const fmtTime=t=>{const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())};
 const fmtStamp=t=>{const d=new Date(t);return fmtTime(t)+' '+pad(d.getDate())+'-'+pad(d.getMonth()+1)+'-'+String(d.getFullYear()).slice(2)};
-/* every K app shares one github.io address and so one localStorage: every key here starts with "k." */
+/* every K app shares one github.io address and so one localStorage: every key of this app starts with PRE */
 const LS={get(k,f){try{const v=localStorage.getItem(k);return v==null?f:JSON.parse(v)}catch(e){return f}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},del(k){try{localStorage.removeItem(k)}catch(e){}}};
 const hash=s=>{let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return (h>>>0).toString(36)};
 const fold=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -192,45 +201,70 @@ const autosize=t=>{if(fits||t.tagName!=='TEXTAREA')return;t.style.height='auto';
 const sizeAll=()=>{if(!fits)document.querySelectorAll('textarea').forEach(autosize)};
 const setStatus=t=>{$('status').textContent=t};
 
-/* ---------- the five sections: exactly the file formats of Kj, Kn, Kt, Kg and Kq ----------
-   journal {day,ts,text,u} · notes {ts,text,u,pin?} · timeline {d,ts,k,text,u} · words {w,t,d,u,p?} · quotes {q,a,s,ts,u,pin?} */
+/* ---------- which app this is ---------- */
+const APP={pre:'k.',tabs:['notes', 'todo', 'timeline', 'words', 'quotes'],mode:'todo'},PRE=APP.pre,ONE=APP.tabs.length===1;
+
+/* ---------- every section, with one file format shared by K and the single apps ----------
+   journal {day,ts,text,u} · notes {ts,text,u,pin?} · timeline {d,ts,k,text,u} · to-do {text,ts,u,o?,done?} · words {w,t,d,u,p?} · quotes {q,a,s,ts,u,pin?} */
 const SEC=[
- {name:'journal',one:'entry',many:'entries',id:'e',file:'journal.json',coll:'entries',repo:'kj-data',old:'j.entries',oldDead:'j.dead',main:'text',
+ {key:'journal',name:'journal',one:'entry',many:'entries',id:'e',file:'journal.json',coll:'entries',repo:'kj-data',old:'j.entries',oldDead:'j.dead',main:'text',
   clean:v=>typeof v.ts!=='number'?null:{day:isDay(v.day)?v.day:dayOf(v.ts),ts:v.ts,text:str(v.text),u:num(v.u,v.ts)}},
- {name:'notes',one:'note',many:'notes',id:'n',file:'notes.json',coll:'notes',repo:'kn-data',old:'n.notes',oldDead:'n.dead',main:'text',
+ {key:'notes',name:'notes',one:'note',many:'notes',id:'n',file:'notes.json',coll:'notes',repo:'kn-data',old:'n.notes',oldDead:'n.dead',main:'text',
   clean:v=>typeof v.ts!=='number'?null:{ts:v.ts,text:str(v.text),u:num(v.u,v.ts),...(v.pin===true?{pin:true}:{})}},
- {name:'timeline',one:'event',many:'events',id:'t',file:'timeline.json',coll:'events',repo:'kt-data',old:'t.events',oldDead:'t.dead',main:'text',
+ {key:'todo',name:'to-do',one:'to-do',many:'to-dos',id:'d',file:'todo.json',coll:'todos',repo:'kd-data',main:'text',
+  clean:v=>typeof v.ts!=='number'?null:{text:str(v.text),ts:v.ts,u:num(v.u,v.ts),...(typeof v.o==='number'?{o:v.o}:{}),...(typeof v.done==='number'?{done:v.done}:{})}},
+ {key:'timeline',name:'timeline',one:'event',many:'events',id:'t',file:'timeline.json',coll:'events',repo:'kt-data',old:'t.events',oldDead:'t.dead',main:'text',
   clean:v=>typeof v.ts!=='number'?null:{d:isDay(v.d)?v.d:dayOf(v.ts),ts:v.ts,k:v.k==='w'?'w':'m',text:str(v.text),u:num(v.u,v.ts)}},
- {name:'words',one:'word',many:'words',id:'g',file:'glossary.json',coll:'words',repo:'kg-data',old:'g.words',oldDead:'g.dead',main:'w',
+ {key:'words',name:'words',one:'word',many:'words',id:'g',file:'glossary.json',coll:'words',repo:'kg-data',old:'g.words',oldDead:'g.dead',main:'w',
   clean:v=>typeof v.w!=='string'?null:{w:v.w,t:str(v.t),d:str(v.d),u:num(v.u,0),...(v.p===true?{p:true}:{})}},
- {name:'quotes',one:'quote',many:'quotes',id:'q',file:'quotes.json',coll:'quotes',repo:'kq-data',old:'q.quotes',oldDead:'q.dead',main:'q',
+ {key:'quotes',name:'quotes',one:'quote',many:'quotes',id:'q',file:'quotes.json',coll:'quotes',repo:'kq-data',old:'q.quotes',oldDead:'q.dead',main:'q',
   clean:v=>typeof v.q!=='string'?null:{q:v.q,a:str(v.a),s:str(v.s),ts:num(v.ts,0),u:num(v.u,num(v.ts,0)),...(v.pin===true?{pin:true}:{})}}
 ];
-const [J,N,T,G,Q]=[0,1,2,3,4];
+const [J,N,TD,T,G,Q]=[0,1,2,3,4,5],at=k=>SEC.findIndex(s=>s.key===k);
+const TABS=APP.tabs.map(at),MODE=at(APP.mode);
 const cleanAll=(i,o)=>{const m={};for(const[k,v]of Object.entries(o||{})){const e=v&&typeof v==='object'?SEC[i].clean(v):null;if(e)m[k]=e}return m};
 const cleanDead=o=>{const d={};for(const[k,t]of Object.entries(o||{}))if(typeof t==='number')d[k]=t;return d};
+const KEY=s=>ONE?PRE+'state':PRE+s.key;
 const st=SEC.map((s,i)=>{
-  let v=LS.get('k.'+s.name,null);
-  /* first run: pick up what the separate app left in this same browser, if anything */
-  if(!v)v={items:LS.get(s.old,{}),dead:LS.get(s.oldDead,{}),dirty:true};
+  let v=ONE&&i!==TABS[0]?null:LS.get(KEY(s),null);
+  /* first run of this version: pick up what the earlier version, or the separate app, left on this device */
+  if(!v&&s.old&&TABS.includes(i)){const own=ONE?null:LS.get(s.old[0]+'.state',null);v={items:own?own.items:LS.get(s.old,{}),dead:own?own.dead:LS.get(s.oldDead,{}),dirty:true};if(ONE){v.mode=LS.get(PRE+'mode','dark');v.modeU=LS.get(PRE+'modeU',0)}}
+  if(!v&&i===TD&&!ONE){const j=LS.get(PRE+'journal',null);v={mode:j&&j.mode,modeU:j&&j.modeU,dirty:true}}
+  v=v||{};
   return {items:new Map(Object.entries(cleanAll(i,v.items))),dead:cleanDead(v.dead),mode:v.mode==='light'?'light':'dark',modeU:+v.modeU||0,dirty:!!v.dirty,busy:false,again:false,t:null,note:''};
 });
-let sec=LS.get('k.sec',0);if(!SEC[sec])sec=0;
-let cfg=LS.get('k.sync',null); /* {token,user,repos:[5],on:[5]} */
-let drafts=LS.get('k.drafts',null);if(!Array.isArray(drafts)||drafts.length!==7)drafts=['','','','','','','']; /* five boxes, then author and source */
-let compDay=null,compKind=LS.get('k.kind','m')==='w'?'w':'m',view=LS.get('k.view','all');if(view!=='m'&&view!=='w')view='all';
+/* sync settings: {token,user,repos:{key:'user/repo'},on:{key:true}}; a single app keeps the {repo,token} it always had */
+let cfg=LS.get(PRE+'sync',null);
+if(cfg&&ONE)cfg=cfg.repo?{token:cfg.token,user:cfg.repo.split('/')[0],repos:{[APP.tabs[0]]:cfg.repo},on:{[APP.tabs[0]]:true}}:null;
+if(cfg&&Array.isArray(cfg.repos)){const was=['journal','notes','timeline','words','quotes'],c={token:cfg.token,user:cfg.user,repos:{},on:{}};was.forEach((k,i)=>{if(cfg.on[i]){c.repos[k]=cfg.repos[i];c.on[k]=true}});cfg=c}
+const saveCfg=()=>LS.set(PRE+'sync',ONE&&cfg?{repo:cfg.repos[APP.tabs[0]],token:cfg.token}:cfg);
+const isOn=i=>!!(cfg&&cfg.on[SEC[i].key]);
+/* text not added yet, by section, and the author and source of an unadded quote */
+let drafts=LS.get(PRE+'box',null),oldDraft='';
+if(!drafts){drafts={};const d=LS.get(PRE+'drafts',null),q=LS.get(PRE+'draft',null);
+  if(!ONE&&Array.isArray(d)){oldDraft=str(d[0]).trim();['notes','timeline','words','quotes','ca','cs'].forEach((k,n)=>drafts[k]=str(d[n+1]))}
+  if(ONE&&Array.isArray(q))[drafts.quotes,drafts.ca,drafts.cs]=q.map(str)}
+let sec=at(LS.get(PRE+'tab',null)||(ONE?APP.tabs[0]:['notes','notes','timeline','words','quotes'][LS.get(PRE+'sec',0)]));if(!TABS.includes(sec))sec=TABS[0];
+/* the journal left K for Kj. Anything written in K's journal that never reached GitHub is still sent there, then this copy goes */
+let LIVE=[...TABS];
+if(!ONE&&LS.get(PRE+'journal',null)||oldDraft){
+  if(oldDraft){const ts=Date.now();st[J].items.set('e'+ts.toString(36)+'k',{day:dayOf(ts),ts,text:oldDraft,u:ts});st[J].dirty=true}
+  if(st[J].dirty)LIVE.push(J);else LS.del(PRE+'journal');
+}
+const dropJournal=()=>{if(ONE||st[J].dirty||!LIVE.includes(J))return;LIVE=[...TABS];LS.del(PRE+'journal')};
+let compDay=null,compKind=LS.get(PRE+'kind','m')==='w'?'w':'m',view=LS.get(PRE+'view','all');if(view!=='m'&&view!=='w')view='all';
 let act=null,open=false,ghost=null,pend=false,terms=[];
 
 let cacheT=null;
 function cacheNow(){
   clearTimeout(cacheT);cacheT=null;keepDraft();
   let ok=true;
-  st.forEach((s,i)=>{if(!s.touched)return;if(LS.set('k.'+SEC[i].name,{items:Object.fromEntries(s.items),dead:s.dead,mode:s.mode,modeU:s.modeU,dirty:s.dirty}))s.touched=false;else ok=false});
-  LS.set('k.drafts',drafts);LS.set('k.sec',sec);
+  LIVE.forEach(i=>{const s=st[i];if(!s.touched)return;if(LS.set(KEY(SEC[i]),{items:Object.fromEntries(s.items),dead:s.dead,mode:s.mode,modeU:s.modeU,dirty:s.dirty}))s.touched=false;else ok=false});
+  LS.set(PRE+'box',drafts);LS.set(PRE+'tab',SEC[sec].key);LS.del(PRE+'drafts');LS.del(PRE+'sec');
   if(!ok)setStatus('this device is full, not saved');
 }
 const cacheSoon=()=>{if(!cacheT)cacheT=setTimeout(cacheNow,400)};
-function touch(i){st[i].dirty=true;st[i].touched=true;cacheSoon();if(cfg&&cfg.on[i]){clearTimeout(st[i].t);st[i].t=setTimeout(()=>sync(i),3000)}}
+function touch(i){st[i].dirty=true;st[i].touched=true;cacheSoon();if(isOn(i)){clearTimeout(st[i].t);st[i].t=setTimeout(()=>sync(i),3000)}}
 st.forEach(s=>s.touched=true);
 
 const newId=i=>SEC[i].id+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -239,8 +273,8 @@ function del(i,id){st[i].items.delete(id);st[i].dead[id]=Date.now();touch(i)}
 /* change a field; if another device deleted the entry while it is being edited here, typing brings it back */
 function edit(i,id,e,ch){const s=st[i],cur=s.items.get(id)||e;Object.assign(cur,ch);put(i,id,cur);return cur}
 
-function applyMode(){const d=st[J].mode==='dark';document.documentElement.dataset.mode=st[J].mode;$('mode').setAttribute('aria-pressed',d);document.querySelector('meta[name=theme-color]').content=d?'#141414':'#ebebeb'}
-$('mode').onclick=()=>{st[J].mode=st[J].mode==='dark'?'light':'dark';st[J].modeU=Date.now();applyMode();touch(J)};
+function applyMode(){const d=st[MODE].mode==='dark';document.documentElement.dataset.mode=st[MODE].mode;$('mode').setAttribute('aria-pressed',d);document.querySelector('meta[name=theme-color]').content=d?'#141414':'#ebebeb'}
+$('mode').onclick=()=>{st[MODE].mode=st[MODE].mode==='dark'?'light':'dark';st[MODE].modeU=Date.now();applyMode();touch(MODE)};
 
 /* ---------- quotes: tidying and capitals ---------- */
 const MARKS=/^[\s"'“”‘’„«»]+|[\s"'“”‘’„«»]+$/g,capFirst=s=>s.replace(/\p{L}/u,c=>c.toUpperCase());
@@ -269,18 +303,19 @@ $('s').onkeydown=e=>{if(e.key==='Escape'){$('s').value='';terms=[];draw();$('new
 function mover(i,id){
   if(act!==id)return [];
   const x=btn('mv','delete',()=>remove(i,id));
-  if(i===G)return [x];
-  if(!open)return [btn('mv','move',()=>{open=true;tools()}),x];
-  return [el('span','to','to',...[J,N,T,Q].filter(k=>k!==i).map(k=>btn('',SEC[k].name,()=>move(i,id,k))))];
+  const e=st[i].items.get(id),top=i===TD&&e&&!e.done?[btn('mv','to top',()=>{edit(TD,id,e,{o:Date.now()});act=null;draw()})]:[];
+  if(i===G||ONE)return [...top,x];
+  if(!open)return [...top,btn('mv','move',()=>{open=true;tools()}),x];
+  return [el('span','to','to',...[N,TD,T,Q].filter(k=>k!==i).map(k=>btn('',SEC[k].name,()=>move(i,id,k))))];
 }
 function move(i,id,k){
   const e=st[i].items.get(id);if(!e)return;
   /* the text, and the moment it belongs to */
-  let text=i===Q?e.q.trim():e.text.trim(),ts=e.ts||Date.now(),day=i===J?e.day:i===T?e.d:dayOf(ts);
+  let text=i===Q?e.q.trim():e.text.trim(),ts=e.ts||Date.now(),day=i===T?e.d:dayOf(ts);
   if(!text)return;
   if(i===Q){const by=[e.a.trim(),e.s.trim()].filter(Boolean).join(', ');if(by)text+='\n— '+by}
   if(i===T&&day!==dayOf(ts)){const d=parseDay(day),t=new Date(ts);d.setHours(t.getHours(),t.getMinutes(),t.getSeconds());ts=+d}
-  const c=k===J?{day,ts,text}:k===N?{ts,text}:k===T?{d:day,ts,k:'m',text}:{q:tidyQuote(text),a:'',s:'',ts};
+  const c=k===N?{ts,text}:k===TD?{ts,text:one(text),o:Date.now()}:k===T?{d:day,ts,k:'m',text}:{q:tidyQuote(text),a:'',s:'',ts};
   if(k===Q&&!c.q)return;
   const nid=newId(k);
   put(k,nid,c);del(i,id);ghost={i,id,e:{...e},k,nid};act=null;open=false;cacheNow();draw();
@@ -290,7 +325,9 @@ function remove(i,id){
   const e=st[i].items.get(id);if(!e)return;
   del(i,id);ghost=e[SEC[i].main].trim()?{i,id,e:{...e}}:null;act=null;open=false;cacheNow();draw();
 }
-function undo(){const g=ghost;if(!g)return;ghost=null;if(g.nid)del(g.k,g.nid);put(g.i,g.id,g.e);cacheNow();draw()}
+/* every ticked to-do at once, with one undo for all of them */
+function clearDone(){const L=[...st[TD].items].filter(([,e])=>e.done);if(!L.length)return;L.forEach(([id])=>del(TD,id));ghost={i:TD,cleared:L};act=null;open=false;cacheNow();draw()}
+function undo(){const g=ghost;if(!g)return;ghost=null;if(g.cleared){g.cleared.forEach(([id,e])=>put(TD,id,e));cacheNow();draw();return}if(g.nid)del(g.k,g.nid);put(g.i,g.id,g.e);cacheNow();draw()}
 const gone=()=>el('div','gone mono',el('span','',ghost.nid?'moved to '+SEC[ghost.k].name:'deleted'),btn('','undo',undo));
 const right=(i,id,...more)=>{const r=el('span','right mono');r._f=()=>r.replaceChildren(...mover(i,id),...more);r.dataset.m='';r._f();return r};
 const tools=()=>document.querySelectorAll('[data-m]').forEach(r=>r._f());
@@ -305,9 +342,9 @@ const editing=()=>{const a=document.activeElement;return a&&a.closest&&a.closest
 function later(){pend=true;setTimeout(()=>{if(pend&&!editing())draw()},300)}
 function area(i,id,e,label,hl){
   const t=el('textarea','tx');t.rows=1;t.value=e.text;t.spellcheck=true;t.setAttribute('aria-label',label);using(id,t);
-  t.oninput=()=>{edit(i,id,e,{text:t.value});autosize(t);if(hl)hl.textContent=''};
+  t.oninput=()=>{if(i===TD&&/\n/.test(t.value)){const p=t.selectionStart;t.value=t.value.replace(/\r?\n/g,' ');t.setSelectionRange(p,p)}edit(i,id,e,{text:t.value});autosize(t);if(hl)hl.textContent=''};
   t.onblur=()=>{const c=st[i].items.get(id);if(!c)return;if(!t.value.trim()){del(i,id);later()}else{cacheNow();if(pend||terms.length)later()}};
-  t.onkeydown=v=>{if(v.key==='Enter'&&(v.metaKey||v.ctrlKey)){v.preventDefault();$('new').focus()}else if(v.key==='Escape')t.blur()};
+  t.onkeydown=v=>{if(v.key==='Enter'&&(v.metaKey||v.ctrlKey)){v.preventDefault();$('new').focus()}else if(i===TD&&v.key==='Enter'&&!v.isComposing){v.preventDefault();t.blur()}else if(v.key==='Escape')t.blur()};
   return t;
 }
 function pin(i,id,e){const b=btn('pin x',el('i'),()=>{const c=st[i].items.get(id);if(!c)return;if(c.pin)delete c.pin;else c.pin=true;put(i,id,c);draw()});b.setAttribute('aria-pressed',!!e.pin);b.setAttribute('aria-label',e.pin?'Unpin':'Pin to the top');b.title=e.pin?'Pinned to the top':'Pin to the top';return b}
@@ -315,6 +352,7 @@ const coll=new Intl.Collator('en-GB',{sensitivity:'base',numeric:true}),pins=(a,
 const order=[
   (a,b)=>a[1].ts-b[1].ts,
   (a,b)=>pins(a,b)||b[1].ts-a[1].ts,
+  (a,b)=>(a[1].done?1:0)-(b[1].done?1:0)||(a[1].done?b[1].done-a[1].done:(b[1].o||b[1].ts)-(a[1].o||a[1].ts)),
   (a,b)=>a[1].d<b[1].d?1:a[1].d>b[1].d?-1:a[1].ts-b[1].ts,
   (a,b)=>coll.compare(a[1].w,b[1].w)||a[1].w.localeCompare(b[1].w),
   (a,b)=>b[1].ts-a[1].ts];
@@ -326,14 +364,29 @@ function groups(L){
   const gs=[...m].map(([k,items])=>({k,name:one([...items].sort((a,b)=>b[1].u-a[1].u)[0][1].a),items})).sort((x,y)=>(!x.k)-(!y.k)||coll.compare(x.name,y.name));
   return {pinned,gs};
 }
+let showDone=LS.get(PRE+'done',true)!==false;
 const G_=()=>ghost&&ghost.i===sec;
 const draws=[
-  L=>byDay(L).map(([d,xs])=>el('section','day',el('h2','',fmtDay(d)),...xs.map(([id,e])=>G_()&&id===ghost.id?gone():el('div','e',el('div','r mono',el('span','l',fmtTime(e.ts)),right(J,id)),area(J,id,e,'Journal entry'))))),
+  L=>byDay(L).map(([d,xs])=>el('section','day',el('h2','',fmtDay(d)),...xs.map(([id,e])=>{
+    if(G_()&&id===ghost.id)return gone();
+    const hl=el('div','hl'),m=marked(e.text);hl.setAttribute('aria-hidden','true');if(m)hl.innerHTML=m+'\n';
+    return el('div','e',el('div','r mono',el('span','l',fmtTime(e.ts)),right(J,id)),el('div','ed',hl,area(J,id,e,'Journal entry',hl)));
+  }))),
   L=>L.map(([id,e])=>{
     if(G_()&&id===ghost.id)return el('div','ln',gone());
     const hl=el('div','hl'),m=marked(e.text);hl.setAttribute('aria-hidden','true');if(m)hl.innerHTML=m+'\n';
     return el('div','ln',el('div','r mono',el('span','l',fmtStamp(e.ts)),right(N,id,pin(N,id,e))),el('div','ed',hl,area(N,id,e,'Note',hl)));
   }),
+  L=>{
+    const row=([id,e])=>{
+      if(G_()&&id===ghost.id)return el('div','td',el('span'),gone());
+      const b=btn('tick x',el('i'),()=>{const c=st[TD].items.get(id);if(!c)return;if(c.done)delete c.done;else c.done=Date.now();put(TD,id,c);cacheNow();draw();const n=nodes.get(id);if(n)n.querySelector('.tick').focus({preventScroll:true})});
+      b.setAttribute('aria-pressed',!!e.done);b.setAttribute('aria-label',(e.done?'Done: ':'Not done: ')+e.text);
+      const n=el('div','td'+(e.done?' fin':''),b,el('div','',area(TD,id,e,'To-do'),right(TD,id)));nodes.set(id,n);return n};
+    const out=L.filter(x=>!x[1].done).map(row),fin=L.filter(x=>x[1].done);
+    if(fin.length)out.push(el('div','dh mono',el('span','','done'),btn('',showDone?'hide':'show',()=>{showDone=!showDone;LS.set(PRE+'done',showDone);draw()}),btn('','clear',clearDone)),...(showDone?fin.map(row):[]));
+    else if(G_()&&ghost.cleared)out.push(el('div','dh mono',el('span','','cleared'),btn('undo','undo',undo)));
+    return out},
   L=>L.map(([id,e],n)=>{
     if(G_()&&id===ghost.id)return el('div','ev',el('span'),el('span','rail'),el('div','b',gone()));
     const same=n>0&&L[n-1][1].d===e.d,di=el('input');di.type='date';di.value=e.d;di.setAttribute('aria-label','Date of this event');
@@ -349,20 +402,20 @@ const draws=[
     for(const g of gs)out.push(el('section','grp',g.k?heading(g):el('div','gh mono','no author'),...g.items.map(x=>quoteNode(...x,!g.k))));
     return out}
 ];
-const NONE=['no entries yet','no notes yet','no events yet','no words yet','no quotes yet'];
+const NONE=['no entries yet','no notes yet','nothing to do','no events yet','no words yet','no quotes yet'];
 const nodes=new Map();
 function draw(){
   pend=false;nodes.clear();
-  const f=sec===N||sec===Q;
+  const f=sec===J||sec===N||sec===Q;
   document.body.classList.toggle('find',f);$('find').hidden=!f;$('attr').hidden=sec!==Q;$('crow').hidden=$('view').hidden=sec!==T;
-  [...$('row').children].forEach((b,i)=>b.setAttribute('aria-selected',i===sec));
+  [...$('row').children].forEach((b,n)=>b.setAttribute('aria-selected',TABS[n]===sec));
   let L=all(sec),total=L.length;
-  if(G_())L=[...L,[ghost.id,ghost.e]].sort(order[sec]);
-  if(sec===N)L=L.filter(x=>matches(x[1].text));
+  if(G_()&&ghost.id)L=[...L,[ghost.id,ghost.e]].sort(order[sec]);
+  if(sec===J||sec===N)L=L.filter(x=>matches(x[1].text));
   if(sec===Q)L=L.filter(x=>matches(x[1].q+' '+x[1].a+' '+x[1].s));
   if(sec===T)L=L.filter(x=>view==='all'||x[1].k===view);
-  const n=L.length;
-  $('count').textContent=terms.length?n+' found':sec===Q&&total?total+(total===1?' quote':' quotes'):'';
+  const n=L.length+(G_()&&ghost.cleared?1:0);
+  $('count').textContent=terms.length?n+' found':'';
   $('list').replaceChildren(...(n?draws[sec](L):[el('p','empty mono',terms.length?'nothing found':total?'nothing here':NONE[sec])]));
   compUi();panelUi();requestAnimationFrame(sizeAll);
 }
@@ -459,16 +512,16 @@ function heading(g){
 
 /* ---------- the box ----------
    the same on every device: the arrow adds; enter makes a new line and enter again on that empty last line adds; cmd + enter adds.
-   a word is one line, so enter adds. in quotes, enter goes from quote to author to source, then adds. */
+   a word or a to-do is one line, so enter adds. in quotes, enter goes from quote to author to source, then adds. */
 const B=$('new');
-const keepDraft=()=>{drafts[sec]=B.value;if(sec===Q){drafts[5]=$('ca').value;drafts[6]=$('cs').value}};
+const keepDraft=()=>{drafts[SEC[sec].key]=B.value;if(sec===Q){drafts.ca=$('ca').value;drafts.cs=$('cs').value}};
 const arrow=()=>{$('send').hidden=!B.value.trim()};
-function loadDraft(){B.value=drafts[sec]||'';$('ca').value=drafts[5]||'';$('cs').value=drafts[6]||'';arrow()}
+function loadDraft(){B.value=drafts[SEC[sec].key]||'';$('ca').value=drafts.ca||'';$('cs').value=drafts.cs||'';arrow()}
 function compUi(){
   const d=compDay||today();$('cd').textContent=fmtDay(d);$('cdw').classList.toggle('set',d!==today());$('cdi').value=d;
   document.querySelectorAll('#crow .x').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===compKind));
   $('view').dataset.v=view;$('view').setAttribute('aria-label',{all:'Showing everything',m:'Showing only me',w:'Showing only the world'}[view]+', tap to change');
-  B.setAttribute('aria-label','New '+SEC[sec].one);B.autocapitalize=sec===G?'off':'sentences';B.enterKeyHint=sec===Q?'next':sec===G?'done':'enter';
+  B.setAttribute('aria-label','New '+SEC[sec].one);B.autocapitalize=sec===G?'off':'sentences';B.enterKeyHint=sec===Q?'next':sec===G||sec===TD?'done':'enter';
 }
 function add(){
   const v=B.value.trim();if(!v)return;
@@ -481,7 +534,7 @@ function add(){
     $('ca').value=$('cs').value='';
   }else{
     id=newId(sec);
-    put(sec,id,sec===J?{day:dayOf(ts),ts,text:v}:sec===N?{ts,text:v}:{d:compDay||today(),ts,k:compKind,text:v});
+    put(sec,id,sec===J?{day:dayOf(ts),ts,text:v}:sec===N?{ts,text:v}:sec===TD?{ts,text:one(v)}:{d:compDay||today(),ts,k:compKind,text:v});
     if(sec===T){compDay=null;if(view!=='all'&&view!==compKind)view='all'}
   }
   B.value='';autosize(B);arrow();if(terms.length){$('s').value='';terms=[]}
@@ -490,7 +543,7 @@ function add(){
 B.oninput=()=>{if(sec===Q)live(B,capFirst);autosize(B);arrow();cacheSoon()};
 B.onkeydown=e=>{
   if(e.key!=='Enter'||e.isComposing)return;
-  if(e.metaKey||e.ctrlKey||sec===G){e.preventDefault();add();return}
+  if(e.metaKey||e.ctrlKey||sec===G||sec===TD){e.preventDefault();add();return}
   if(sec===Q){if(!e.shiftKey){e.preventDefault();$('ca').focus()}return}
   /* shift is ignored: iPhone turns it on by itself at the start of a line */
   if(!B.value.slice(B.selectionEnd).trim()&&/(^|\n)[ \t]*$/.test(B.value.slice(0,B.selectionStart))){e.preventDefault();add()}
@@ -502,18 +555,19 @@ $('cs').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();if(
 $('send').onmousedown=e=>e.preventDefault();$('send').onclick=add;
 $('cdw').onclick=()=>{try{$('cdi').showPicker()}catch(e){}};
 $('cdi').onchange=()=>{const v=$('cdi').value;compDay=isDay(v)&&v!==today()?v:null;compUi()};
-document.querySelectorAll('#crow .x').forEach(b=>b.onclick=()=>{compKind=b.dataset.k;LS.set('k.kind',compKind);compUi();B.focus()});
-$('view').onclick=()=>{view=view==='all'?'m':view==='m'?'w':'all';LS.set('k.view',view);if(view!=='all'){compKind=view;LS.set('k.kind',view)}draw()};
+document.querySelectorAll('#crow .x').forEach(b=>b.onclick=()=>{compKind=b.dataset.k;LS.set(PRE+'kind',compKind);compUi();B.focus()});
+$('view').onclick=()=>{view=view==='all'?'m':view==='m'?'w':'all';LS.set(PRE+'view',view);if(view!=='all'){compKind=view;LS.set(PRE+'kind',view)}draw()};
 
 /* ---------- sections and keys ---------- */
 function go(i){
   if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
-  cacheNow();sec=i;ghost=null;act=null;open=false;$('s').value='';terms=[];$('imp').value='';loadDraft();draw();LS.set('k.sec',sec);scrollTo(0,0);B.focus({preventScroll:true});
+  cacheNow();sec=i;ghost=null;act=null;open=false;$('s').value='';terms=[];$('imp').value='';loadDraft();draw();cacheNow();scrollTo(0,0);B.focus({preventScroll:true});
 }
-$('row').append(...SEC.map((s,i)=>{const b=btn('',s.name,()=>go(i));b.setAttribute('role','tab');b.title='cmd + '+(i+1);return b}));
+$('row').hidden=ONE;
+$('row').append(...TABS.map((i,n)=>{const b=btn('',SEC[i].name,()=>go(i));b.setAttribute('role','tab');b.title='cmd + '+(n+1);return b}));
 addEventListener('keydown',e=>{
   if(!(e.metaKey||e.ctrlKey)||e.altKey||e.shiftKey)return;
-  if(/^[1-5]$/.test(e.key)){e.preventDefault();go(e.key-1)}
+  if(!ONE&&/^[1-5]$/.test(e.key)){e.preventDefault();go(TABS[e.key-1])}
   else if(e.key.toLowerCase()==='f'&&!$('find').hidden){e.preventDefault();$('s').focus();$('s').select()}
 });
 
@@ -521,6 +575,7 @@ addEventListener('keydown',e=>{
 const PLAIN=[
   L=>byDay(L).map(([d,xs])=>fmtDay(d)+'\n\n'+xs.map(([,e])=>fmtTime(e.ts)+'\n'+e.text.trim()).join('\n\n')).join('\n\n\n'),
   L=>L.map(([,e])=>fmtStamp(e.ts)+(e.pin?' pinned':'')+'\n'+e.text.trim()).join('\n\n\n'),
+  L=>L.map(([,e])=>(e.done?'[x] ':'[ ] ')+one(e.text)).join('\n'),
   L=>L.map(([,e])=>fmtDay(e.d)+' · '+(e.k==='w'?'world':'me')+'\n'+e.text.trim()).join('\n\n\n'),
   L=>L.map(([,e])=>e.w+(e.t.trim()?' · '+e.t.trim():'')+(e.d.trim()?'\n'+e.d.trim():'')).join('\n\n'),
   L=>{const{pinned,gs}=groups(L);return [...pinned,...gs.flatMap(g=>g.items)].map(([,e])=>{const by=[e.a.trim(),e.s.trim()].filter(Boolean).join(', ');return '“'+e.q.trim()+'”'+(by?'\n— '+by:'')+(e.pin?'\npinned':'')}).join('\n\n')}];
@@ -533,6 +588,7 @@ const DAYRE='(?:'+DN.join('|')+') (\\d{1,2}) ('+MN.join('|')+') (\\d{2})',day3=m
 const PARSE=[
   t=>{let day=null,m;const seen=new Map();return under(t,s=>{if(m=s.match(new RegExp('^'+DAYRE+'$'))){day=day3(m);return {only:true}}if(day&&(m=s.match(/^([01]\d|2[0-3]):([0-5]\d)$/)))return {day,h:+m[1],mi:+m[2]};return null}).map(x=>{const d=parseDay(x.day);d.setHours(x.h,x.mi);const base=+d,n=seen.get(base)||0;seen.set(base,n+1);const ts=base+n*1000;return ['i'+hash(base+'|'+x.text),{day:dayOf(ts),ts,text:x.text}]})},
   t=>{let m;const seen=new Map();return under(t,s=>(m=s.match(/^([01]\d|2[0-3]):([0-5]\d) (\d{2})-(\d{2})-(\d{2})( pinned)?$/))?{ts:+new Date(2000+ +m[5],m[4]-1,+m[3],+m[1],+m[2]),pin:!!m[6]}:null).map(x=>{const n=seen.get(x.ts)||0;seen.set(x.ts,n+1);return ['i'+hash(x.ts+'|'+x.text),{ts:x.ts+n*1000,text:x.text,...(x.pin?{pin:true}:{})}]})},
+  t=>{const now=Date.now();return t.split(/\r?\n/).map(l=>l.trim().match(/^\[( |x|X)?\]\s+(.+)$/)).filter(Boolean).map((m,n)=>{const text=one(m[2]),done=/x/i.test(m[1]||'');return ['i'+hash('todo|'+text),{text,ts:now-n*1000,...(done?{done:now-n*1000}:{})}]})},
   t=>{let m;const per=new Map();return under(t,s=>(m=s.match(new RegExp('^'+DAYRE+' · (me|world)$')))?{d:day3(m),k:m[4]==='world'?'w':'m'}:null).map(x=>{const n=per.get(x.d)||0;per.set(x.d,n+1);return ['i'+hash(x.d+'|'+x.k+'|'+x.text),{d:x.d,ts:+parseDay(x.d)+12*3600e3+n*1000,k:x.k,text:x.text}]})}];
 function importHere(t){
   let added=0,found=0;
@@ -549,7 +605,7 @@ function importHere(t){
 }
 $('impB').onclick=()=>{const{added,found}=importHere($('imp').value);setStatus(!found?'nothing to import':added?'imported '+added:'already here');if(found)$('imp').value='';draw();cacheNow();if(sec===G)lookUps()};
 
-/* ---------- sync: the same five files, in the same five private GitHub repositories, as the separate apps ---------- */
+/* ---------- sync: one file per section, each in its own private GitHub repository, shared by K and the single app ---------- */
 const API='https://api.github.com';
 const snapshot=i=>({v:1,mode:st[i].mode,modeU:st[i].modeU,[SEC[i].coll]:Object.fromEntries([...st[i].items].filter(([,e])=>e[SEC[i].main].trim()).map(([k,e])=>[k,{...e}])),deleted:{...st[i].dead}});
 function normal(i,d){const o={v:1,mode:'dark',modeU:0,[SEC[i].coll]:{},deleted:{}};if(!d||typeof d!=='object')return o;if(d.mode==='dark'||d.mode==='light'){o.mode=d.mode;o.modeU=+d.modeU||0}o[SEC[i].coll]=cleanAll(i,d[SEC[i].coll]);o.deleted=cleanDead(d.deleted);return o}
@@ -569,7 +625,7 @@ function adopt(i,m){
   if(i===sec&&act&&editing()&&s.items.has(act)&&!cur.deleted[act])next.set(act,s.items.get(act));
   for(const[k,e]of s.items)if(!e[SEC[i].main].trim()&&!next.has(k)&&!cur.deleted[k])next.set(k,e);
   s.items=next;s.dead=cur.deleted;s.mode=cur.mode;s.modeU=cur.modeU;s.touched=true;
-  if(i===J)applyMode();
+  if(i===MODE)applyMode();
   if(before!==serial(snapshot(i))&&i===sec){if(editing())pend=true;else draw()}
   if(i===G)lookUps();
 }
@@ -583,7 +639,7 @@ async function gh(c,method,path,body){
   return r;
 }
 async function pull(c,i){
-  const base='/repos/'+c.repos[i],r=await gh(c,'GET',base+'/contents/'+SEC[i].file);
+  const base='/repos/'+c.repos[SEC[i].key],r=await gh(c,'GET',base+'/contents/'+SEC[i].file);
   if(r.status===404){
     /* no file yet, or no access any more: only treat it as empty when the repository itself answers */
     const q=await gh(c,'GET',base);if(!q.ok)throw new SyncError('repository not found',true);return {sha:null,data:null}}
@@ -593,7 +649,7 @@ async function pull(c,i){
   try{return {sha:j.sha,data:b64?JSON.parse(dec(b64)):null}}catch(e){throw new SyncError(SEC[i].file+' is not readable',true)}
 }
 async function sync(i){
-  const s=st[i],c=cfg;if(!c||!c.on[i])return;
+  const s=st[i],c=cfg;if(!isOn(i)||!LIVE.includes(i))return;
   if(s.busy){s.again=true;return}
   s.busy=true;clearTimeout(s.t);s.note='syncing';report();
   try{
@@ -601,69 +657,69 @@ async function sync(i){
       const{sha,data}=await pull(c,i);if(cfg!==c)return;
       const remote=normal(i,data);s.dirty=false;const m=merge(i,snapshot(i),remote);adopt(i,m);
       const out=serial(m);if(data&&out===serial(remote))break;
-      const r=await gh(c,'PUT','/repos/'+c.repos[i]+'/contents/'+SEC[i].file,{message:SEC[i].file.replace('.json','')+' '+fmtStamp(Date.now()),content:enc(out),...(sha?{sha}:{})});
+      const r=await gh(c,'PUT','/repos/'+c.repos[SEC[i].key]+'/contents/'+SEC[i].file,{message:SEC[i].file.replace('.json','')+' '+fmtStamp(Date.now()),content:enc(out),...(sha?{sha}:{})});
       if(r.ok)break;
       if((r.status===409||r.status===422)&&n<4)continue;
       throw new SyncError(r.status===403||r.status===404?'token cannot write to it':'sync error '+r.status,r.status===403||r.status===404);
     }
     s.note='synced';s.at=Date.now();
   }catch(e){s.dirty=true;s.note=e instanceof SyncError?e.message:'sync error'}
-  finally{s.busy=false;s.touched=true;cacheNow();if(cfg===c)report();if(s.again){s.again=false;sync(i)}}
+  finally{s.busy=false;s.touched=true;cacheNow();if(i===J)dropJournal();if(cfg===c)report();if(s.again){s.again=false;sync(i)}}
 }
-const syncAll=()=>Promise.all(SEC.map((s,i)=>sync(i)));
-/* one line for all five: the first thing that needs attention, otherwise "synced" */
+const syncAll=()=>Promise.all(LIVE.map(sync));
+/* one line for everything: the first thing that needs attention, otherwise "synced" */
 function report(){
   if(!cfg){setStatus('this device only');panelUi();return}
-  const bad=st.findIndex((s,i)=>cfg.on[i]&&s.note&&s.note!=='synced'&&s.note!=='syncing');
-  if(bad>=0)setStatus(/^(offline|github|token refused)/.test(st[bad].note)?st[bad].note:SEC[bad].name+': '+st[bad].note);
-  else if(st.some((s,i)=>cfg.on[i]&&s.busy))setStatus('syncing');
-  else{const off=SEC.filter((s,i)=>!cfg.on[i]);setStatus(off.length?'synced, except '+off.map(s=>s.name).join(', '):'synced')}
+  const bad=st.findIndex((s,i)=>LIVE.includes(i)&&isOn(i)&&s.note&&s.note!=='synced'&&s.note!=='syncing');
+  if(bad>=0)setStatus(/^(offline|github|token refused)/.test(st[bad].note)?st[bad].note:(ONE?'':SEC[bad].name+': ')+st[bad].note);
+  else if(LIVE.some(i=>isOn(i)&&st[i].busy))setStatus('syncing');
+  else{const off=TABS.filter(i=>!isOn(i)).map(i=>SEC[i]);setStatus(off.length?'synced, except '+off.map(s=>s.name).join(', '):'synced')}
   panelUi();
 }
 
 /* ---------- sync panel ---------- */
-const rows=SEC.map((s,i)=>{const inp=el('input','mono');inp.value=cfg&&cfg.repos[i]?cfg.repos[i]:s.repo;inp.autocapitalize='off';inp.autocomplete='off';inp.spellcheck=false;inp.setAttribute('aria-label',s.name+' repository');const o=el('span','s');$('repos').append(el('div','rp',el('span','',s.name),inp,o));return {inp,o}});
+const rows=TABS.map(i=>{const s=SEC[i],inp=el('input','mono');inp.value=cfg&&cfg.repos[s.key]?cfg.repos[s.key]:s.repo;inp.autocapitalize='off';inp.autocomplete='off';inp.spellcheck=false;inp.setAttribute('aria-label',s.name+' repository');const o=el('span','s');$('repos').append(el('div','rp',el('span','',s.name),inp,o));return {i,inp,o}});
 const say=t=>{$('msg').textContent=t};
 function panelUi(){
   $('tokenF').hidden=$('connectB').hidden=!!cfg;$('syncNow').hidden=$('offB').hidden=!cfg;$('impL').textContent='import into '+SEC[sec].name;
-  rows.forEach(({inp,o},i)=>{const n=all(i).length;inp.readOnly=!!(cfg&&cfg.on[i]);o.textContent=(cfg?(cfg.on[i]?st[i].note||'':st[i].note||'not connected')+' · ':'')+n+' '+(n===1?SEC[i].one:SEC[i].many)});
+  rows.forEach(({i,inp,o})=>{const n=all(i).length;inp.readOnly=isOn(i);o.textContent=(cfg?(isOn(i)?st[i].note||'':st[i].note||'not connected')+' · ':'')+n+' '+(n===1?SEC[i].one:SEC[i].many)});
 }
 $('syncB').onclick=()=>{const p=$('panel');p.hidden=!p.hidden;$('syncB').setAttribute('aria-expanded',!p.hidden);panelUi();if(!p.hidden)p.scrollIntoView({behavior:reduce()?'auto':'smooth',block:'start'})};
 /* check the repositories that are not connected yet; a public or missing one is left out and says so */
 async function check(c){
-  for(let i=0;i<5;i++){if(c.on[i])continue;
-    let r=rows[i].inp.value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'').replace(/\/+$/,'')||SEC[i].repo;if(!r.includes('/'))r=c.user+'/'+r;
+  for(const i of LIVE){const k=SEC[i].key,row=rows.find(x=>x.i===i);if(c.on[k])continue;
+    let r=(row?row.inp.value:SEC[i].repo).trim().replace(/^https?:\/\/github\.com\//,'').replace(/\.git$/,'').replace(/\/+$/,'')||SEC[i].repo;if(!r.includes('/'))r=c.user+'/'+r;
     if(!/^[\w.-]+\/[\w.-]+$/.test(r)){st[i].note='check the name';continue}
     const q=await gh(c,'GET','/repos/'+r);
     if(!q.ok){st[i].note='not found';continue}
     const j=await q.json();if(!j.private){st[i].note='public, make it private';continue}
-    c.repos[i]=r;c.on[i]=true;st[i].note='';rows[i].inp.value=r}
+    c.repos[k]=r;c.on[k]=true;st[i].note='';if(row)row.inp.value=r}
 }
 let connecting=false;
 $('connectB').onclick=async()=>{
   const token=$('token').value.trim();if(!token){say('Paste the access token.');return}
   if(connecting)return;connecting=true;say('Checking…');
-  const c={token,user:'',repos:['','','','',''],on:[false,false,false,false,false]};
+  const c={token,user:'',repos:{},on:{}};
   try{
     const u=await gh(c,'GET','/user');if(!u.ok){say('GitHub answered '+u.status+'. Try again.');return}
     c.user=(await u.json()).login;await check(c);
   }catch(e){say(e.fatal?'GitHub refused that token.':'Could not reach GitHub. Check the connection.');return}
   finally{connecting=false;panelUi()}
-  if(!c.on.some(Boolean)){say('None of the five repositories were found. Check that the token includes them, and that the names above are right.');return}
-  cfg=c;LS.set('k.sync',cfg);$('token').value='';await syncAll();told();
+  if(!TABS.some(i=>c.on[SEC[i].key])){const n=st[TABS[0]].note;say(ONE?(n==='not found'?'That repository was not found. Check that the token includes it, and that the name above is right.':'Not connected: '+n+'.'):'None of the repositories were found. Check that the token includes them, and that the names above are right.');return}
+  cfg=c;saveCfg();$('token').value='';await syncAll();told();
 };
-function told(){if(!cfg)return;const off=SEC.filter((s,i)=>!cfg.on[i]);say(off.length?'Not connected: '+off.map(s=>s.name).join(', ')+'. Correct the name or add it to the token, then press sync now. Until then it stays on this device.':'All five are connected. Last synced '+fmtStamp(Date.now())+'.')}
-$('syncNow').onclick=async()=>{if(!cfg)return;const c=cfg;try{await check(c);LS.set('k.sync',c)}catch(e){say(e.message);return}await syncAll();told()};
-$('offB').onclick=()=>{cfg=null;LS.del('k.sync');st.forEach(s=>{s.note='';clearTimeout(s.t)});report();say('Disconnected. Everything stays on this device and in the repositories.')};
+function told(){if(!cfg)return;const off=TABS.filter(i=>!isOn(i)).map(i=>SEC[i]);say(off.length?'Not connected: '+off.map(s=>s.name).join(', ')+'. Correct the name or add it to the token, then press sync now. Until then it stays on this device.':(ONE?'Connected. ':'All five are connected. ')+'Last synced '+fmtStamp(Date.now())+'.')}
+$('syncNow').onclick=async()=>{if(!cfg)return;const c=cfg;try{await check(c);saveCfg()}catch(e){say(e.message);return}await syncAll();told()};
+$('offB').onclick=()=>{cfg=null;LS.del(PRE+'sync');st.forEach(s=>{s.note='';clearTimeout(s.t)});report();say('Disconnected. Everything stays on this device and on GitHub.')};
 
-document.addEventListener('visibilitychange',()=>{if(document.hidden){cacheNow();st.forEach((s,i)=>{if(s.dirty)sync(i)})}else{compUi();syncAll();lookUps()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){cacheNow();LIVE.forEach(i=>{if(st[i].dirty)sync(i)})}else{compUi();syncAll();lookUps()}});
 addEventListener('pagehide',cacheNow);addEventListener('online',()=>{syncAll();lookUps()});
 setInterval(()=>{if(!document.hidden)syncAll()},60000);
 let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(sizeAll,150)});
 
 /* an entry emptied just before the app was closed was meant to go */
-st.forEach((s,i)=>{for(const[id,e]of[...s.items])if(!e[SEC[i].main].trim())del(i,id)});
-applyMode();loadDraft();draw();report();if(!cfg)say('Connect once to bring in everything from Kj, Kn, Kt, Kg and Kq, and to keep it synced. Until then, entries stay on this device.');
+LIVE.forEach(i=>{const s=st[i];for(const[id,e]of[...s.items])if(!e[SEC[i].main].trim())del(i,id)});
+applyMode();loadDraft();draw();cacheNow();if(cfg)saveCfg();report();if(!cfg)say(ONE?'Connect once to keep this app synced between your devices. Until then, everything stays on this device.':'Connect once to bring in everything from Kn, Kt, Kg and Kq, and to keep it synced. Until then, everything stays on this device.');
 B.focus({preventScroll:true});syncAll();lookUps();
 if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
